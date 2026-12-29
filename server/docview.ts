@@ -543,6 +543,22 @@ function pickSection(sec: string[], v: number): { section: string; negative: str
 
 /** A cell's number as Excel would show it with that format (the common cases: dates, times, decimals, thousands,
  *  percent, a currency sign; anything else falls back to the plain number). Pure. */
+/** Digit offsets from the decimal point where escaped commas (`\,`) sit between integer digit placeholders. */
+function escCommaOffsets(toks: FormatToken[]): number[] {
+  const end = toks.findIndex((t) => t.kind === 'char' && (t.raw === '.' || t.raw === 'E' || t.raw === 'e'));
+  const intToks = end < 0 ? toks : toks.slice(0, end);
+  const first = intToks.findIndex((t) => t.kind === 'digit');
+  if (first < 0) return [];
+  const offsets: number[] = [];
+  let digits = 0;
+  for (let i = intToks.length - 1; i > first; i--) {
+    const t = intToks[i]!;
+    if (t.kind === 'digit') digits++;
+    else if (t.kind === 'esc' && t.text === ',' && digits > 0) offsets.push(digits);
+  }
+  return offsets;
+}
+
 export function formatNumber(v: number, code: string | undefined, date1904 = false): string {
   const general = (value = v) => (Number.isInteger(value) ? String(value) : String(Number(value.toPrecision(11))));
   if (!code || /^general$/i.test(code) || code === '@') return general();
@@ -665,6 +681,20 @@ export function formatNumber(v: number, code: string | undefined, date1904 = fal
     if (thousands) {
       const [i, f] = s.split('.');
       s = i!.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (f ? `.${f}` : '');
+    } else {
+      const offsets = escCommaOffsets(toks);
+      if (offsets.length) {
+        const [i, f] = s.split('.');
+        let grouped = i!;
+        let inserted = 0;
+        for (const off of offsets) {
+          if (i!.length <= off) break;
+          const at = grouped.length - off - inserted;
+          grouped = `${grouped.slice(0, at)},${grouped.slice(at)}`;
+          inserted++;
+        }
+        s = grouped + (f ? `.${f}` : '');
+      }
     }
   }
   const cur = toks.find((t) => t.kind === 'tag' && t.text)?.text ?? /[€$£¥₹]/.exec(untagged(toks))?.[0];
